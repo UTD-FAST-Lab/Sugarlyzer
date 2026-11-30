@@ -1,6 +1,8 @@
 package sugarlyzer.tester
 
 import cats.effect.{IOApp, IO, ExitCode}
+import ch.qos.logback.classic.{Level, Logger}
+import org.slf4j.LoggerFactory
 import scopt.OParser
 import sugarlyzer.common.Config
 
@@ -15,6 +17,13 @@ object TesterApp extends IOApp {
     OParser.parse(Config.parser, args, Config.AppConfig()) match {
       case Some(config) =>
         for {
+          // Raise the root log level when --verbose is passed
+          _ <- IO.whenA(config.debug)(IO {
+            LoggerFactory
+              .getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
+              .asInstanceOf[Logger]
+              .setLevel(Level.DEBUG)
+          })
           // Load the spec from specific program configuration file
           spec <- ProgramFactory.load(config.program)
           // Get the strategy object

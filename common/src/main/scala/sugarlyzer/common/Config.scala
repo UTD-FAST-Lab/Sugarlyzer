@@ -33,7 +33,7 @@ object Config {
       resultsDir: String =
         Paths.get("results").toAbsolutePath().normalize().toString(),
       jobs: Int = Runtime.getRuntime().availableProcessors(),
-      verbose: Boolean = false
+      debug: Boolean = false
   )
 
   val builder = OParser.builder[AppConfig]
@@ -68,9 +68,9 @@ object Config {
       opt[Int]('j', "jobs")
         .action((x, c) => c.copy(jobs = x))
         .text("number of parallel jobs"),
-      opt[Unit]('v', "verbose")
-        .action((_, c) => c.copy(verbose = true))
-        .text("Enable verbose logging")
+      opt[Unit]("debug")
+        .action((_, c) => c.copy(debug = true))
+        .text("Enable debug logging")
     )
   }
 }
