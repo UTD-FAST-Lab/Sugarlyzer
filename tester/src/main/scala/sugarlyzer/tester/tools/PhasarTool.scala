@@ -7,17 +7,17 @@ import cats.implicits._
 object PhasarTool extends AnalysisTool {
   def name(): String = { "Phasar" }
 
-  def run(spec: ProgramSpecification): IO[List[ToolAlarm]] = {
+  def run(spec: ProgramSpecification): IO[ToolRun] = {
     for {
       _       <- IO.println(s"Running WLLVM strategy for ${spec}")
       bcFiles <- extractBitcode(spec.rootDir, spec.targetBinaries)
-      alarms <-
+      results <-
         bcFiles.traverse {
           case (bcFile) => runPhasarOnFile(spec, bcFile)
         }
-      flatAlarms = alarms.flatten
+      flatAlarms = results.flatMap(_._2)
       _ <- IO.println(s"[TOOL] Got ${flatAlarms.length} alarms")
-    } yield flatAlarms
+    } yield ToolRun(flatAlarms, results.map(_._1))
   }
 
   def extractBitcode(
@@ -57,8 +57,9 @@ object PhasarTool extends AnalysisTool {
   def runPhasarOnFile(
       spec: ProgramSpecification,
       bcFile: String
-  ): IO[List[ToolAlarm]] =
+  ): IO[(FileAnalysis, List[ToolAlarm])] =
     IO.blocking {
+      val start      = System.nanoTime()
       val targetDir  = spec.rootDir
       val bcName     = os.Path(bcFile).baseName
       val resultsDir = os.Path(targetDir) / s"${bcName}_results"
@@ -81,7 +82,7 @@ object PhasarTool extends AnalysisTool {
         check = false
       )
 
-      if (proc.exitCode != 0) {
+      val alarms = if (proc.exitCode != 0) {
         println(s"Phasar Failed. Exit code: ${proc.exitCode}")
         List.empty[ToolAlarm]
       } else {
@@ -90,6 +91,15 @@ object PhasarTool extends AnalysisTool {
           case None             => List.empty[ToolAlarm]
         }
       }
+      val file = FileAnalysis(
+        file = bcFile,
+        status =
+          if (proc.exitCode == 0) FileStatus.Ok else FileStatus.Failed,
+        timeSeconds = Some((System.nanoTime() - start) / 1e9d),
+        exitCode = Some(proc.exitCode),
+        alarms = alarms.length
+      )
+      (file, alarms)
 
     }
 
@@ -113,9 +123,7 @@ object PhasarTool extends AnalysisTool {
           alarmType = "UninitializedVariable",
           description = s"Uninitialized variable potential in $func",
           line = line,
-          fileLocation = spec.rootDir + "/" + file,
-          analysisTime = 0.0,
-          target = spec.name
+          fileLocation = spec.rootDir + "/" + file
         )
     }.toList
   }

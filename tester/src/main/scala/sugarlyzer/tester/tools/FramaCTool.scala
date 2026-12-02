@@ -26,15 +26,16 @@ object FramaCTool extends AnalysisTool {
   val logger         = Logger[FramaCTool.type]
   def name(): String = "Frama-C"
 
-  def run(spec: ProgramSpecification): IO[List[ToolAlarm]] = {
+  def run(spec: ProgramSpecification): IO[ToolRun] = {
     for {
-      _      <- IO.println(s"[TOOL] Running spec ${spec}")
-      alarms <- analyzeFiles(spec)
-      _      <- IO.println(s"[TOOL] Got ${alarms.length} alarms")
-    } yield alarms
+      results <- analyzeFiles(spec)
+      alarms = results.flatMap(_._2)
+    } yield ToolRun(alarms, results.map(_._1))
   }
 
-  def analyzeFiles(spec: ProgramSpecification): IO[List[ToolAlarm]] = {
+  def analyzeFiles(
+      spec: ProgramSpecification
+  ): IO[List[(FileAnalysis, List[ToolAlarm])]] = {
     val rootDir             = os.Path(spec.rootDir)
     val compileCommandsPath = rootDir / "compile_commands.json"
 
@@ -44,7 +45,7 @@ object FramaCTool extends AnalysisTool {
         for {
           ctx       <- IO.blocking(CompileCommands.extractContext(cmd))
           functions <- IO.blocking(parseFunctions(ctx.file))
-          results <- functions.zipWithIndex.traverse {
+          timed <- functions.zipWithIndex.traverse {
             case (funcName, funcIdx) =>
               runFramaC(
                 spec,
@@ -54,10 +55,24 @@ object FramaCTool extends AnalysisTool {
                 funcIndex = funcIdx,
                 funcName
               )
-          }
-        } yield results.flatten
+          }.timed
+        } yield {
+          val (duration, results) = timed
+          val fileAlarms          = results.flatMap(_._2)
+          // A file is analyzed if Frama-C succeeded on at least one function
+          val file = FileAnalysis(
+            file = ctx.file.toString,
+            status =
+              if (results.exists(_._1 == 0)) FileStatus.Ok
+              else FileStatus.Failed,
+            timeSeconds = Some(duration.toMillis / 1e3d),
+            exitCode = results.map(_._1).maxOption,
+            alarms = fileAlarms.length
+          )
+          (file, fileAlarms)
+        }
       }
-    } yield alarms.flatten
+    } yield alarms
   }
 
   def parseFunctions(file: os.Path): List[String] = {
@@ -96,10 +111,9 @@ object FramaCTool extends AnalysisTool {
       cmdIndex: Int,
       funcIndex: Int,
       funcName: String
-  ): IO[List[ToolAlarm]] = IO.blocking {
-    given ProgramSpecification = spec
-    val rootDir                = os.Path(spec.rootDir)
-    val safeFunc               = funcName.replaceAll("[^a-zA-Z0-9_]", "_")
+  ): IO[(Int, List[ToolAlarm])] = IO.blocking {
+    val rootDir  = os.Path(spec.rootDir)
+    val safeFunc = funcName.replaceAll("[^a-zA-Z0-9_]", "_")
     val resultDir =
       rootDir / "framac_results" / s"out-${cmdIndex}-${funcIndex}-${safeFunc}"
     os.remove.all(resultDir)
@@ -119,8 +133,6 @@ object FramaCTool extends AnalysisTool {
         List(s"""-cpp-extra-args="${cppExtras.mkString(" ")}"""")
       else List.empty
 
-    val start = System.nanoTime()
-
     val proc = os.proc(
       List("frama-c", "-eva", "-main", funcName) ++
         incFlags ++ cppExtraArg ++
@@ -138,24 +150,20 @@ object FramaCTool extends AnalysisTool {
       check = false
     )
 
-    val end          = System.nanoTime()
-    val analysisTime = (end - start) / 1e9
-
     if (proc.exitCode != 0)
       println(
         s"Frama-C failed for $funcName in ${ctx.file.last}: exit ${proc.exitCode}"
       )
 
-    parseCSV(csvOutput, analysisTime).filter(ta =>
+    val alarms = parseCSV(csvOutput).filter(ta =>
       !ta.alarmType.contains("precondition") && !ta.alarmType.contains(
         "postcondition"
       ) && ta.fileLocation.endsWith(".c")
     )
+    (proc.exitCode, alarms)
   }
 
-  def parseCSV(csvPath: os.Path, analysisTime: Double)(using
-      spec: ProgramSpecification
-  ): List[ToolAlarm] = {
+  def parseCSV(csvPath: os.Path): List[ToolAlarm] = {
     if (!os.exists(csvPath)) return List.empty
     try {
       val reader = CSVReader.open(csvPath.toIO)(using new TSVFormat {})
@@ -172,9 +180,7 @@ object FramaCTool extends AnalysisTool {
               alarmType = kind,
               description = fullDesc,
               fileLocation = file,
-              line = lineNo,
-              analysisTime = analysisTime,
-              target = spec.name
+              line = lineNo
             ))
           } else None
         }
