@@ -6,9 +6,15 @@ import org.slf4j.LoggerFactory
 import scopt.OParser
 import sugarlyzer.common.Config
 
-import sugarlyzer.common.Config.Phase
+import sugarlyzer.common.Config.{Phase, Strategy}
+import cats.syntax.all.*
 import sugarlyzer.models.ProgramFactory
-import sugarlyzer.tester.tools.AnalysisTool
+import sugarlyzer.tester.tools.{AnalysisTool, FileStatus}
+import sugarlyzer.tester.metrics.{
+  AlarmCounts,
+  Performance,
+  PerformanceReport
+}
 import sugarlyzer.tester.strategies.AnalysisStrategy
 
 object TesterApp extends IOApp {
@@ -37,24 +43,28 @@ object TesterApp extends IOApp {
               case Phase.BUILD =>
                 for {
                   _ <- IO.println("[TESTER] Running build logic...")
-                  start_time = System.currentTimeMillis()
-                  _ <- strategy.build(config, spec)
-                  end_time = System.currentTimeMillis()
+                  buildMetrics <- strategy.build(config, spec)
                   _ <- IO.println(
-                    "Build time: " + (end_time - start_time) + " ms"
+                    s"Build time: ${buildMetrics.buildMs.toLong} ms"
                   )
+                  _ <- buildMetrics.desugarTotalTime.traverse_(ms =>
+                    IO.println(s"Desugaring time: ${ms.toLong} ms")
+                  )
+                  _ <- Performance.writeBuildMetrics(config, buildMetrics)
                 } yield ExitCode.Success
               case Phase.ANALYZE =>
                 for {
                   _ <- IO.println("[TESTER] Running analysis logic...")
                   // Get the tools object and run the analysis
                   tool <- IO(AnalysisTool(config.tool))
+                  startedAt           = java.time.Instant.now().toString
                   analysis_start_time = System.currentTimeMillis()
-                  alarms <- strategy.analyze(
+                  result <- strategy.analyze(
                     config,
                     spec,
                     tool
                   )
+                  alarms            = result.alarms
                   analysis_end_time = System.currentTimeMillis()
                   _ <- IO.println(s"[TESTER] Found ${alarms.length} alarms")
                   _ <- IO.println(
@@ -71,6 +81,59 @@ object TesterApp extends IOApp {
                   )
 
                   _ <- strategy.exportAlarms(config, deduplicated_alarms)
+                  buildMetrics <- Performance.readBuildMetrics(config)
+                  sourceTree   <- Performance.sourceTree(config, spec)
+                  desugaredFiles = buildMetrics.flatMap(_.desugaredFiles)
+                  records <- IO.blocking(
+                    Performance.fileRecords(
+                      config,
+                      spec,
+                      result.runs,
+                      desugaredFiles
+                    )
+                  )
+                  report = PerformanceReport(
+                    tool = config.tool.toString.toLowerCase,
+                    program = spec.name,
+                    strategy = config.strategy.toString.toLowerCase,
+                    jobs = config.jobs,
+                    sampleSize =
+                      Option.when(config.strategy == Strategy.PRODUCT)(
+                        config.sampleSize
+                      ),
+                    samples = result.runs.length,
+                    startedAt = startedAt,
+                    coverage = Performance.coverage(
+                      sourceTree,
+                      records,
+                      desugaredFiles
+                    ),
+                    alarms = AlarmCounts(
+                      raw = result.runs.map(_.alarms.length).sum,
+                      feasible = alarms.length,
+                      deduplicated = deduplicated_alarms.length
+                    ),
+                    analysisSecondsPerFile =
+                      Performance.stats(records.flatMap(_.analysisSeconds)),
+                    desugarMsPerFile = Performance.stats(
+                      desugaredFiles.toList.flatten.map(_.timeMs)
+                    ),
+                    analyzedLocPerSecond = {
+                      val ok = records.filter(_.analysisStatus == FileStatus.Ok)
+                      val secs = ok.flatMap(_.analysisSeconds).sum
+                      Option.when(
+                        secs > 0 && ok.forall(_.analysisSeconds.isDefined)
+                      )(
+                        ok.map(_.loc.toDouble).sum / secs
+                      )
+                    }
+                  )
+                  _ <- Performance.write(config, report, records)
+                  _ <- IO.println(
+                    s"[TESTER] Analyzed ${report.coverage.filesAnalyzed}/${report.coverage.filesAttempted} files " +
+                      f"(${report.coverage.analyzedPctOfAttemptedLoc}%.1f%% of attempted LOC); " +
+                      s"wrote ${Performance.ReportFile} and ${Performance.FilesCsv}"
+                  )
                 } yield ExitCode.Success
             }
           }

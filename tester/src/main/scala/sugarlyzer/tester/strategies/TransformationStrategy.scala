@@ -13,6 +13,8 @@ import sugarlyzer.models.Configurator
 import sugarlyzer.tester.parsing.CompileCommand
 import sugarlyzer.tester.parsing.CompileCommands
 import sugarlyzer.tester.sugarc.SugarCRunner.desugarFile
+import sugarlyzer.tester.tools.FileStatus
+import sugarlyzer.tester.metrics.{BuildMetrics, DesugarRecord}
 import sugarlyzer.tester.sugarc.SugarCRunner
 import scala.collection.parallel.CollectionConverters.*
 
@@ -32,22 +34,13 @@ object TransformationStrategy extends AnalysisStrategy {
       appConfig: AppConfig,
       spec: ProgramSpecification,
       tool: AnalysisTool
-  ): IO[List[TransformationAlarm]] = {
+  ): IO[AnalysisResult[TransformationAlarm]] = {
     println(s"Running analysis for ${spec.name}")
     val workingDir = os.Path(appConfig.sharedPath) / os.RelPath(spec.rootDir)
     for {
-      rawFindings <- tool.run(spec.copy(rootDir = workingDir.toString))
-      telemetryMap <- IO.blocking {
-        val telemetryPath = workingDir / "desugar_telemetry.json"
-        if (os.exists(telemetryPath))
-          io.circe.parser.decode[Map[
-            String,
-            Double
-          ]](os.read(telemetryPath)).getOrElse(Map.empty)
-        else Map.empty[String, Double]
-      }
+      toolRun <- tool.run(spec.copy(rootDir = workingDir.toString))
       alarms <- IO.blocking {
-        rawFindings.map { finding =>
+        toolRun.alarms.map { finding =>
           val absoluteFilePath = os.Path(finding.fileLocation, workingDir)
 
           val model = SugarCRunner.findPresenceCondition(
@@ -60,11 +53,6 @@ object TransformationStrategy extends AnalysisStrategy {
             ""
           )
 
-          val time = telemetryMap.getOrElse(
-            ogFilePath,
-            0.0
-          )
-
           TransformationAlarm(
             originalAlarm = finding,
             originalFile = ogFilePath,
@@ -75,21 +63,27 @@ object TransformationStrategy extends AnalysisStrategy {
             ),
             presenceCondition = model,
             model = model.getModel,
-            feasible = model.isSatisfiable,
-            desugaringTime = time
+            feasible = model.isSatisfiable
           )
         }
       }
-    } yield (alarms.filter(_.feasible))
+    } yield AnalysisResult(
+      alarms = alarms.filter(_.feasible),
+      runs = List(toolRun)
+    )
   }
 
-  def build(appConfig: AppConfig, spec: ProgramSpecification): IO[Unit] = {
-    for {
+  def build(
+      appConfig: AppConfig,
+      spec: ProgramSpecification
+  ): IO[BuildMetrics] = {
+    val workingDir = os.Path(appConfig.sharedPath) / os.RelPath(spec.rootDir)
+    (for {
       _           <- IO.println("Preparing to build...")
       _           <- Configurator.stageAndBuild(appConfig, spec)
       compileCmds <- getCompileCommands(appConfig, spec)
       contexts = compileCmds.map(CompileCommands.extractContext)
-      timingsIO <- contexts.parTraverseN(appConfig.jobs) { ctx =>
+      timedResults <- contexts.parTraverseN(appConfig.jobs) { ctx =>
         val logFilePath = ctx.file / os.up / s"${ctx.file.last}.log"
         val operation = desugarFile(
           fileToDesugar = ctx.file,
@@ -109,24 +103,23 @@ object TransformationStrategy extends AnalysisStrategy {
           restrict = spec.name.toLowerCase() == "busybox"
         )
 
-        operation.value.timed.map { case (duration, result) =>
-          result.map(_ => ctx.file.toString -> duration.toMillis.toDouble)
+        operation.timed.map { case (duration, result) =>
+          DesugarRecord(
+            file = ctx.file.toString,
+            status = result.fold(identity, _ => FileStatus.Ok),
+            timeMs = duration.toMillis.toDouble
+          )
         }
-      }
+      }.timed
+      (desugarWall, records) = timedResults
       // Only files that desugared successfully get analyzed
-      timings = timingsIO.flatten.toMap
+      succeeded = compileCmds.zip(records).collect {
+        case (cmd, r) if r.status == FileStatus.Ok => cmd
+      }
       _ <- IO.println(
-        s"Desugared ${timings.size}/${contexts.length} files successfully"
+        s"Desugared ${succeeded.length}/${contexts.length} files successfully"
       )
       _ <- IO.blocking {
-        val workingDir =
-          os.Path(appConfig.sharedPath) / os.RelPath(spec.rootDir)
-        val telemetryPath = workingDir / "desugar_telemetry.json"
-        os.write.over(telemetryPath, timings.asJson.spaces2)
-      }
-      _ <- IO.blocking {
-        val succeeded = contexts.map(_.file.toString).zip(compileCmds)
-          .collect { case (file, cmd) if timings.contains(file) => cmd }
         val updatedCmds = succeeded.map { cmd =>
           val desugaredFile =
             cmd.file.replaceFirst("\\.[a-zA-Z0-9]+$", ".desugared.c")
@@ -134,12 +127,17 @@ object TransformationStrategy extends AnalysisStrategy {
             cmd.arguments.map(_.replace(cmd.file, desugaredFile))
           cmd.copy(file = desugaredFile, arguments = updatedArgs)
         }
-        val workingDir =
-          os.Path(appConfig.sharedPath) / os.RelPath(spec.rootDir)
         val jsonPath = workingDir / "compile_commands.json"
         os.write.over(jsonPath, updatedCmds.asJson.spaces2)
       }
-    } yield ()
+    } yield (desugarWall, records)).timed.map {
+      case (buildTime, (desugarWall, records)) =>
+        BuildMetrics(
+          buildMs = buildTime.toMillis.toDouble,
+          desugarTotalTime = Some(desugarWall.toMillis.toDouble),
+          desugaredFiles = Some(records)
+        )
+    }
   }
 
   def getCompileCommands(

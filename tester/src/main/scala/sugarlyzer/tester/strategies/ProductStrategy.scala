@@ -5,7 +5,8 @@ import cats.effect.IO
 import cats.effect.syntax.all._
 import cats.effect.kernel.Resource
 import sugarlyzer.tester.tools.AnalysisTool
-import sugarlyzer.tester.tools.ProductAlarm
+import sugarlyzer.tester.tools.{ProductAlarm, ToolRun}
+import sugarlyzer.tester.metrics.BuildMetrics
 import sugarlyzer.common.Config.AppConfig
 import sugarlyzer.common.Config.Tool
 import sugarlyzer.models.*
@@ -32,7 +33,7 @@ object ProductStrategy extends AnalysisStrategy {
       appConfig: AppConfig,
       spec: ProgramSpecification,
       tool: AnalysisTool
-  ): IO[List[ProductAlarm]] = {
+  ): IO[AnalysisResult[ProductAlarm]] = {
     println(s"Running analysis for ${spec.name}")
     if spec.name == "varbugs" then {
       val sharedPath = os.Path(appConfig.sharedPath)
@@ -57,27 +58,30 @@ object ProductStrategy extends AnalysisStrategy {
               _ <- IO.println(
                 s"Running exhaustive varbugs analysis for config $i (${file.last})"
               )
-              rawFindings <- tool.run(spec.copy(rootDir = iterDir.toString))
-            } yield rawFindings.map { finding =>
-              val pc = PresenceCondition.fromTuples(model)
-              ProductAlarm(
-                originalAlarm = finding,
-                configFiles = List.empty,
-                presenceCondition = pc,
-                model = pc.getModel,
-                numConfigs = List(pc.numConsts)
-              )
+              toolRun <- tool.run(spec.copy(rootDir = iterDir.toString))
+            } yield {
+              val alarms = toolRun.alarms.map { finding =>
+                val pc = PresenceCondition.fromTuples(model)
+                ProductAlarm(
+                  originalAlarm = finding,
+                  configFiles = List.empty,
+                  presenceCondition = pc,
+                  model = pc.getModel,
+                  numConfigs = List(pc.numConsts)
+                )
+              }
+              (alarms, toolRun)
             }
         }
-      } yield results.flatten
+      } yield combine(results)
     } else {
       (0 to (appConfig.sampleSize - 1)).toList.parTraverseN(appConfig.jobs) {
         i =>
           val iterDir    = os.Path(appConfig.sharedPath) / s"$i" / spec.rootDir
           val configFile = s"$i.config"
           for {
-            _           <- IO.println(s"Running analysis for sample $i")
-            rawFindings <- tool.run(spec.copy(rootDir = iterDir.toString))
+            _       <- IO.println(s"Running analysis for sample $i")
+            toolRun <- tool.run(spec.copy(rootDir = iterDir.toString))
             model <- IO.blocking {
               val configResourcePath =
                 s"programs/${spec.name}/configs/$configFile"
@@ -98,11 +102,14 @@ object ProductStrategy extends AnalysisStrategy {
               }
             }
             alarms <- IO.blocking {
-              rawFindings.map { finding =>
+              toolRun.alarms.map { finding =>
                 val pc = PresenceCondition.fromTuples(model)
                 ProductAlarm(
                   originalAlarm = finding.copy(fileLocation =
-                    finding.fileLocation.replace(s"${appConfig.sharedPath}/$i/", "")
+                    finding.fileLocation.replace(
+                      s"${appConfig.sharedPath}/$i/",
+                      ""
+                    )
                   ),
                   configFiles = List[String](configFile),
                   presenceCondition = pc,
@@ -112,12 +119,20 @@ object ProductStrategy extends AnalysisStrategy {
               }
             }
 
-          } yield (alarms)
-      }.map(_.flatten)
+          } yield (alarms, toolRun)
+      }.map(combine)
     }
   }
 
-  def build(appConfig: AppConfig, spec: ProgramSpecification): IO[Unit] = for {
+  private def combine(
+      results: List[(List[ProductAlarm], ToolRun)]
+  ): AnalysisResult[ProductAlarm] =
+    AnalysisResult(results.flatMap(_._1), results.map(_._2))
+
+  def build(
+      appConfig: AppConfig,
+      spec: ProgramSpecification
+  ): IO[BuildMetrics] = (for {
     _ <- IO.println("Preparing to build...")
     _ <- {
       if (!spec.configFileLocation.isEmpty) {
@@ -127,7 +142,13 @@ object ProductStrategy extends AnalysisStrategy {
       }
     }
     _ <- prepareAndBuildSamples(appConfig, spec)
-  } yield ()
+  } yield ()).timed.map { case (buildTime, _) =>
+    BuildMetrics(
+      buildMs = buildTime.toMillis.toDouble,
+      desugarTotalTime = None,
+      desugaredFiles = None
+    )
+  }
 
   /** Given a file, outputs all potential binary combinations of macros defined in the file
     */
@@ -316,7 +337,9 @@ object ProductStrategy extends AnalysisStrategy {
           )
         )
       if (proc.exitCode != 0)
-        println(s"WLLVM Build failed for sample $sampleId (exit ${proc.exitCode})")
+        println(
+          s"WLLVM Build failed for sample $sampleId (exit ${proc.exitCode})"
+        )
     } else {
       val proc = os.proc("bear", "make")
         .call(
