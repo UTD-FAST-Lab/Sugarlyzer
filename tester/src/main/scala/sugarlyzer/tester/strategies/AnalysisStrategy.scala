@@ -6,7 +6,13 @@ import sugarlyzer.tester.tools.AnalysisTool
 import sugarlyzer.common.Config.AppConfig
 import sugarlyzer.common.Config.Strategy
 import sugarlyzer.models.ProgramSpecification
-import sugarlyzer.tester.tools.StrategyAlarm
+import sugarlyzer.tester.tools.{StrategyAlarm, ToolRun}
+import sugarlyzer.tester.metrics.BuildMetrics
+
+case class AnalysisResult[A](
+    alarms: List[A],
+    runs: List[ToolRun]
+)
 
 trait AnalysisStrategy {
   type Alarm <: StrategyAlarm
@@ -14,8 +20,13 @@ trait AnalysisStrategy {
       appConfig: AppConfig,
       spec: ProgramSpecification,
       tool: AnalysisTool
-  ): IO[List[Alarm]]
-  def build(appConfig: AppConfig, spec: ProgramSpecification): IO[Unit]
+  ): IO[AnalysisResult[Alarm]]
+
+  /** Prepares the workspace and reports how long that took */
+  def build(
+      appConfig: AppConfig,
+      spec: ProgramSpecification
+  ): IO[BuildMetrics]
   def deduplicate(alarms: List[Alarm]): List[Alarm]
   def exportAlarms(appConfig: AppConfig, alarms: List[Alarm]): IO[Unit]
 }

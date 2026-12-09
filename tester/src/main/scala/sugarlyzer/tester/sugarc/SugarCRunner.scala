@@ -1,6 +1,5 @@
 package sugarlyzer.tester.sugarc
 
-import cats.data.OptionT
 import cats.effect.IO
 import os.Path
 import java.io.File
@@ -11,7 +10,7 @@ import scala.concurrent.duration.*
 import java.util.concurrent.TimeoutException
 import scala.util.matching.Regex
 import com.microsoft.z3.Context
-import sugarlyzer.tester.tools.ToolAlarm
+import sugarlyzer.tester.tools.{FileStatus, ToolAlarm}
 import scala.util.Using
 import scala.util.control.NonFatal
 import com.microsoft.z3.Status
@@ -68,6 +67,7 @@ object SugarCRunner {
   private[sugarc] def getOutputPath(fileToDesugar: Path): Path =
     fileToDesugar / os.up / (fileToDesugar.baseName + ".desugared.c")
 
+  /** Desugars a file; a failure says why: Left(FileStatus.Timeout | FileStatus.Failed) */
   def desugarFile(
       fileToDesugar: Path,
       logFile: Path,
@@ -79,7 +79,7 @@ object SugarCRunner {
       includedFiles: Iterable[Path] = Seq(),
       includedDirectories: Iterable[Path] = Seq(),
       commandLineDeclarations: Iterable[String] = Nil
-  ): OptionT[IO, (CommandBuilder.ResultFile, CommandBuilder.LogFile)] = {
+  ): IO[Either[String, (CommandBuilder.ResultFile, CommandBuilder.LogFile)]] = {
     val recommendedSpaceFileIO: IO[Option[Path]] = recommendedSpace match {
       case Some(rs) =>
         for {
@@ -108,14 +108,14 @@ object SugarCRunner {
       )
     }
 
-    OptionT(run.map(Some(_)).recover {
+    run.map(Right(_)).recover {
       case _: TimeoutException =>
         logger.warn(s"Desugaring timed out for $fileToDesugar")
-        None
+        Left(FileStatus.Timeout)
       case NonFatal(e) =>
         logger.warn(s"Desugaring failed for $fileToDesugar: ${e.getMessage}")
-        None
-    })
+        Left(FileStatus.Failed)
+    }
   }
 
   def mapLineNumber(

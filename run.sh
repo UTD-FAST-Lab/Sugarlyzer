@@ -26,6 +26,7 @@ name="${TOOL}_${PROGRAM}_${STRATEGY}"
 mkdir -p "$OUT"
 results="$(cd "$OUT" && pwd)"
 volume="sugarlyzer_${name}"
+trap 'docker volume rm -f "$volume" >/dev/null' EXIT
 
 args=(--program "$PROGRAM" --tool "$TOOL" --strategy "$STRATEGY")
 if [[ $STRATEGY == "product" ]]; then

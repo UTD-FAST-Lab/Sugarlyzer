@@ -9,15 +9,16 @@ import scala.util.control.NonFatal
 
 object CppcheckTool extends AnalysisTool {
   def name(): String = { "Cppcheck" }
-  def run(spec: ProgramSpecification): IO[List[ToolAlarm]] = {
+  def run(spec: ProgramSpecification): IO[ToolRun] = {
     for {
-      _      <- IO.println(s"[TOOL] Running spec ${spec}")
-      alarms <- analyzeFiles(spec)
-      _      <- IO.println(s"[TOOL] Got ${alarms.length} alarms")
-    } yield (alarms)
+      results <- analyzeFiles(spec)
+      alarms = results.flatMap(_._2)
+    } yield ToolRun(alarms, results.map(_._1))
   }
 
-  def analyzeFiles(spec: ProgramSpecification): IO[List[ToolAlarm]] = {
+  def analyzeFiles(
+      spec: ProgramSpecification
+  ): IO[List[(FileAnalysis, List[ToolAlarm])]] = {
     val rootDir             = os.Path(spec.rootDir)
     val compileCommandsPath = rootDir / "compile_commands.json"
 
@@ -64,19 +65,29 @@ object CppcheckTool extends AnalysisTool {
                 s"Cppcheck failed on ${cmd.file} (exit ${proc.exitCode}), command: ${cmd}"
               )
 
-            (reportXMLLocation, analysisTime)
+            (reportXMLLocation, analysisTime, proc.exitCode, absoluteSource)
           }
-            .flatMap { case (path, time) =>
-              parseOutput(spec, path, time)
+            .flatMap { case (path, time, exitCode, source) =>
+              parseOutput(spec, path).map { alarms =>
+                val file = FileAnalysis(
+                  file = source,
+                  status =
+                    if (exitCode == 0 && os.exists(path)) FileStatus.Ok
+                    else FileStatus.Failed,
+                  timeSeconds = Some(time),
+                  exitCode = Some(exitCode),
+                  alarms = alarms.length
+                )
+                (file, alarms)
+              }
             }
       }
-    } yield alarms.flatten
+    } yield alarms
   }
 
   def parseOutput(
       spec: ProgramSpecification,
-      resultPath: os.Path,
-      analysisTime: Double
+      resultPath: os.Path
   ): IO[List[ToolAlarm]] = IO.blocking {
     if (!os.exists(resultPath)) {
       List.empty[ToolAlarm]
@@ -112,9 +123,7 @@ object CppcheckTool extends AnalysisTool {
                   alarmType = bugType,
                   description = description,
                   line = line,
-                  fileLocation = absolutePath,
-                  analysisTime = analysisTime,
-                  target = spec.name
+                  fileLocation = absolutePath
                 )
               )
             } else {

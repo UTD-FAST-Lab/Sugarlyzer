@@ -58,7 +58,7 @@ ENV LD_LIBRARY_PATH=/opt/z3/bin
 RUN git clone https://github.com/appleseedlab/superc.git /superc \
   && git -C /superc checkout "${SUPERC_COMMIT}"
 ENV JAVA_DEV_ROOT=/superc
-ENV CLASSPATH=:/superc/classes:/superc/bin/json-simple-1.1.1.jar:/superc/bin/junit.jar:/superc/bin/antlr.jar:/superc/bin/javabdd.jar:/usr/share/java/org.sat4j.core.jar:/opt/z3/bin/com.microsoft.z3.jar:/usr/share/java/json-lib.jar:/opt/z3/bin 
+ENV CLASSPATH=:/superc/classes:/superc/bin/json-simple-1.1.1.jar:/superc/bin/junit.jar:/superc/bin/antlr.jar:/superc/bin/javabdd.jar:/usr/share/java/org.sat4j.core.jar:/opt/z3/bin/com.microsoft.z3.jar:/usr/share/java/json-lib.jar:/opt/z3/bin
 RUN cd /superc && make configure && make
 
 COPY SugarlyzerConfig /SugarlyzerConfig
@@ -108,7 +108,7 @@ FROM analysis AS clang
 RUN apt-get update && apt-get install -y clang-11
 
 ## INFER RUNNER  ##
-FROM analysis AS infer 
+FROM analysis AS infer
 ARG INFER_VERSION
 RUN curl -fsSL "https://github.com/facebook/infer/releases/download/v${INFER_VERSION}/infer-linux-x86_64-v${INFER_VERSION}.tar.xz" | tar -C /opt -xJ && ln -s "/opt/infer-linux-x86_64-v${INFER_VERSION}/bin/infer" /usr/local/bin/infer
 
