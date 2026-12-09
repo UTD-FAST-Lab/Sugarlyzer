@@ -152,8 +152,7 @@ object ProductStrategy extends AnalysisStrategy {
 
   /** Given a file, outputs all potential binary combinations of macros defined in the file
     */
-  private[tester] def exhaustivelySample(file: os.Path)
-      : Set[Set[String]] = {
+  private[tester] def exhaustivelySample(file: os.Path): Set[Set[String]] = {
     // Extension to take the cartesian product of a list of lists
     extension [A](lists: List[List[A]]) {
       def cartesian: List[List[A]] =

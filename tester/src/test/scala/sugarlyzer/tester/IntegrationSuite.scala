@@ -42,8 +42,8 @@ class IntegrationSuite extends CatsEffectSuite {
         configDir / "stdinc" / "usr" / "include" / "x86_64-linux-gnu",
         configDir / "stdinc" / "usr" / "lib" / "gcc" / "x86_64-linux-gnu" / "9" / "include"
       )
-    ).value.map { result =>
-      assert(result.isDefined, "desugarFile returned None")
+    ).map { result =>
+      assert(result.isRight, s"desugarFile failed: $result")
       val desugared = file / os.up / "sample1.desugared.c"
       assert(os.exists(desugared), s"$desugared was not created")
     }
