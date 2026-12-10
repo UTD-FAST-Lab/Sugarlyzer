@@ -10,17 +10,6 @@ def load(path):
     return data
 
 
-def clean(d):
-    oa = d.get("originalAlarm")
-    fl = oa.get("fileLocation")
-    if isinstance(fl, str):
-        return {
-            **d,
-            "originalAlarm": {**oa, "fileLocation": fl.replace(".desugared", "")},
-        }
-    return d
-
-
 def pick(*vals):
     for v in vals:
         if v is not None:
@@ -30,9 +19,14 @@ def pick(*vals):
 
 def key(d):
     oa = d.get("originalAlarm")
+    lineNumber = oa.get("line")
+    if d.get("lineInputFile") is not None:
+        lines = d.get("lineInputFile")
+        lineNumber = lines[0]
+
     return (
         oa.get("alarmType"),
-        pick(d.get("sanitizedDescription"), oa.get("description")),
+        lineNumber,
         pick(d.get("originalFile"), oa.get("fileLocation")),
     )
 
@@ -54,8 +48,8 @@ def main(argv):
         return 2
 
     d1, d2 = load(paths[0]), load(paths[1])
-    k1 = {key(clean(d)) for d in d1}
-    k2 = {key(clean(d)) for d in d2}
+    k1 = {key(d) for d in d1}
+    k2 = {key(d) for d in d2}
 
     print(f"entries: {len(d1)} / {len(d2)}")
     print(f"unique keys: {len(k1)} / {len(k2)}")
@@ -66,9 +60,15 @@ def main(argv):
     print(f"\n only in {paths[0]}: {len(only_in_1)}")
     for k in only_in_1:
         print("  ", k)
+        for alarm in (a for a in d1 if key(a) == k):
+            print(f"  {alarm['originalAlarm']['description']}")
     print(f"\n only in {paths[1]}: {len(only_in_2)}")
     for k in only_in_2:
         print("  ", k)
+        for alarm in (a for a in d2 if key(a) == k):
+            print(f"  {alarm['sanitizedDescription']}")
+
+    print_type_comparison(paths, k1, k2)
 
     return 0
 
