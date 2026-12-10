@@ -81,6 +81,7 @@ def main(argv):
         print("  ", k)
         for alarm in (a for a in d2 if key(a) == k):
             print(f"     {alarm['sanitizedDescription']}")
+            print(f"     {alarm['originalAlarm']['line']}")
 
     countAlarmTypes(k1, k2)
     return 0
