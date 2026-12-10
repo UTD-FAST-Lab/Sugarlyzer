@@ -1,6 +1,7 @@
 import argparse
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 
@@ -29,6 +30,19 @@ def key(d):
         lineNumber,
         pick(d.get("originalFile"), oa.get("fileLocation")),
     )
+
+
+def countAlarmTypes(k1, k2):
+    print("\n\n\n\n")
+    k1Count = Counter(k[0] for k in k1)
+    k2Count = Counter(k[0] for k in k2)
+
+    types = k1Count.keys() | k2Count.keys()
+    w = max(len(t) for t in types)
+    n = 6
+    print(f"{'Type':>{w}} {'List1':>{n}} {'List2':>{n}}")
+    for t in types:
+        print(f"{t:<{w}} {k1Count[t]:>{n}} {k2Count[t]:>{n}}")
 
 
 def main(argv):
@@ -61,15 +75,14 @@ def main(argv):
     for k in only_in_1:
         print("  ", k)
         for alarm in (a for a in d1 if key(a) == k):
-            print(f"  {alarm['originalAlarm']['description']}")
+            print(f"     {alarm['originalAlarm']['description']}")
     print(f"\n only in {paths[1]}: {len(only_in_2)}")
     for k in only_in_2:
         print("  ", k)
         for alarm in (a for a in d2 if key(a) == k):
-            print(f"  {alarm['sanitizedDescription']}")
+            print(f"     {alarm['sanitizedDescription']}")
 
-    print_type_comparison(paths, k1, k2)
-
+    countAlarmTypes(k1, k2)
     return 0
 
 
