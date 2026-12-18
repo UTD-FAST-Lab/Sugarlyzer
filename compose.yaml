@@ -45,6 +45,17 @@ services:
       - workspace:/workspace
       - ${RESULTS_DIR:-./results}:/results
 
+  codeql:
+    image: sugarlyzer-codeql
+    platform: linux/amd64
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: codeql
+    volumes:
+      - workspace:/workspace
+      - ${RESULTS_DIR:-./results}:/results
+
 
 volumes:
   workspace:

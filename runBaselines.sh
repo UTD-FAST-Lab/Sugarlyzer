@@ -14,7 +14,7 @@ JOBS="$1"
 ROOT="${3:-.}"
 RESULTS_DIR="$ROOT/experiment_results/product"
 
-TOOLS=(infer clang cppcheck)
+TOOLS=(infer clang cppcheck codeql)
 PROGRAMS=(axtls toybox busybox varbugs)
 ITERATIONS=1
 

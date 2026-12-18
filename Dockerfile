@@ -2,6 +2,7 @@ ARG SBT_VERSION=1.12.9
 ARG SUPERC_COMMIT=3a8c1f09c3b58c8953e524e5e4ac8bf401062140
 ARG SMACK_COMMIT=ea0e275816f44fee867ad8b5228ef8a1ebe60493
 ARG INFER_VERSION=1.2.0
+ARG CODEQL_VERSION=2.27.7
 
 ### Building jars ###
 FROM eclipse-temurin:17-jdk-jammy AS jars
@@ -115,3 +116,11 @@ RUN curl -fsSL "https://github.com/facebook/infer/releases/download/v${INFER_VER
 FROM analysis AS cppcheck
 RUN apt-get update && apt-get install -y \
   cppcheck && rm -rf /var/lib/apt/lists/*
+
+## CODEQL RUNNER ##
+FROM analysis AS codeql
+ARG CODEQL_VERSION
+RUN apt-get update && apt-get install -y zstd && rm -rf /var/lib/apt/lists/* \
+  && curl -fsSL "https://github.com/github/codeql-action/releases/download/codeql-bundle-v${CODEQL_VERSION}/codeql-bundle-cpp-linux64.tar.zst" \
+  | tar -C /opt --use-compress-program=unzstd -x \
+  && ln -s /opt/codeql/codeql /usr/local/bin/codeql

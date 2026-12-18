@@ -1,7 +1,7 @@
 #!/bin/bash
 
 usage () {
-    echo "usage: $0 -t clang|infer|cppcheck -p axtls|toybox|busybox|varbugs [-s product|transformation] [-n samples] [-j jobs] [-o outdir]" >&2
+    echo "usage: $0 -t clang|infer|cppcheck|codeql -p axtls|toybox|busybox|varbugs [-s product|transformation] [-n samples] [-j jobs] [-o outdir]" >&2
   exit 2
 }
 
@@ -18,7 +18,7 @@ while getopts "t:p:s:n:j:o:" opt; do
     *) usage ;;
   esac
 done
-case $TOOL in clang|infer|cppcheck) ;; *) usage ;; esac
+case $TOOL in clang|infer|cppcheck|codeql) ;; *) usage ;; esac
 case $PROGRAM in axtls|toybox|busybox|varbugs) ;; *) usage ;; esac
 case $STRATEGY in product|transformation) ;; *) usage ;; esac
 

@@ -9,7 +9,7 @@ JOBS="$1"
 ROOT="${2:-.}"
 RESULTS_DIR="$ROOT/experiment_results/transformation"
 
-TOOLS=(infer clang cppcheck)
+TOOLS=(infer clang cppcheck codeql)
 PROGRAMS=(axtls toybox busybox varbugs)
 ITERATIONS=1
 
