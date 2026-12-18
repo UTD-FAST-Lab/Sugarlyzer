@@ -71,5 +71,6 @@ object AnalysisTool {
     case Tool.PHASAR   => PhasarTool
     case Tool.CPPCHECK => CppcheckTool
     case Tool.FRAMAC   => FramaCTool
+    case Tool.CODEQL   => CodeQLTool
   }
 }
